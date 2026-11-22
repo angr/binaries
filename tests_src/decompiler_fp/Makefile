@@ -265,3 +265,10 @@ all: float128_arg_amd64.o
 
 float128_arg_amd64.o: float128_arg.cpp
 	g++ -O1 -fno-inline -fno-omit-frame-pointer -fcf-protection=none -c -o $@ $<
+
+# a double tested for equality with 0.0 and 1.0 and then against range bounds in an if-chain, ARM hard-float
+OBJ_BINS += fcmp_chain_armhf.o
+all: fcmp_chain_armhf.o
+
+fcmp_chain_armhf.o: fcmp_chain.c
+	clang --target=armv7a-linux-gnueabihf -mfloat-abi=hard -mfpu=vfpv3-d16 -O1 -ffreestanding -fno-asynchronous-unwind-tables -c -o $@ $<
