@@ -546,6 +546,115 @@ def xor_packed_entry_in_text() -> bytes:
     )
 
 
+HELPER_RVA = TEXT_RVA + 0x900
+HELPER2_RVA = TEXT_RVA + 0xA00
+
+
+def xor_packed_helper(then: str) -> bytes:
+    """
+    A PE whose .text is XOR-encrypted on disk. The entry stub decrypts .text in place and calls a helper function of
+    .text before any other code of .text runs.
+
+    With then="entry", the stub then jumps to the OEP with the stack of the process entry.
+    With then="return", the stub then calls a second helper function with less on the stack and returns. Nothing
+    jumps to the OEP.
+    With then="spin", the stub then loops forever.
+    """
+    code = bytearray(fake_code(0x1000, IMAGE_BASE + TEXT_RVA))
+    code[OEP_RVA - TEXT_RVA : OEP_RVA - TEXT_RVA + 3] = b"\x31\xc0\xc3"  # xor eax, eax; ret
+    for rva in (HELPER_RVA, HELPER2_RVA):
+        code[rva - TEXT_RVA : rva - TEXT_RVA + 6] = b"\xb8\x01\x00\x00\x00\xc3"  # mov eax, 1; ret
+    encrypted = bytes(b ^ XOR_KEY for b in code)
+    stub = b"\xbe" + p32(IMAGE_BASE + TEXT_RVA)  # mov esi, .text
+    stub += b"\xb9" + p32(len(code))  # mov ecx, size
+    stub += bytes([0x80, 0x36, XOR_KEY, 0x46, 0xE2, 0xFA])  # xor byte [esi], key; inc esi; loop
+    call = lambda target: b"\xe8" + struct.pack("<i", target - (STUB_RVA + len(stub) + 5))
+    if then == "return":
+        inner_rva = STUB_RVA + 0x80
+        stub += call(inner_rva)  # call inner
+        stub += call(HELPER2_RVA)  # call helper2
+        stub += b"\xc3"  # ret
+        stub = stub.ljust(0x80, b"\xcc")
+        stub += call(HELPER_RVA) + b"\xc3"  # inner: call helper; ret
+    else:
+        stub += call(HELPER_RVA)  # call helper
+        if then == "entry":
+            stub += b"\xe9" + struct.pack("<i", OEP_RVA - (STUB_RVA + len(stub) + 5))  # jmp OEP
+        else:
+            stub += b"\x40\xeb\xfd"  # spin: inc eax; jmp spin
+    return build_pe(
+        [
+            (b".text", TEXT_RVA, len(code), encrypted, 0xE0000020),
+            (b".stub", STUB_RVA, len(stub), stub, 0x60000020),
+        ],
+        entry_rva=STUB_RVA,
+    )
+
+
+TEXT2_RVA = 0x2000
+
+
+def xor_packed_helper_calls_other_section() -> bytes:
+    """
+    A PE with two XOR-encrypted sections. The entry stub decrypts both sections, calls a helper function of the
+    second section and returns. The helper function calls a function of .text.
+    """
+    code = bytearray(fake_code(0x1000, IMAGE_BASE + TEXT_RVA))
+    code[HELPER_RVA - TEXT_RVA : HELPER_RVA - TEXT_RVA + 6] = b"\xb8\x01\x00\x00\x00\xc3"  # mov eax, 1; ret
+    helper_rva = TEXT2_RVA + 0x900
+    code2 = bytearray(fake_code(0x1000, IMAGE_BASE + TEXT2_RVA))
+    helper = b"\xe8" + struct.pack("<i", HELPER_RVA - (helper_rva + 5)) + b"\xc3"  # call the function of .text; ret
+    code2[helper_rva - TEXT2_RVA : helper_rva - TEXT2_RVA + len(helper)] = helper
+    stub = b"\xbe" + p32(IMAGE_BASE + TEXT_RVA)  # mov esi, .text
+    stub += b"\xb9" + p32(len(code) + len(code2))  # mov ecx, size of both sections
+    stub += bytes([0x80, 0x36, XOR_KEY, 0x46, 0xE2, 0xFA])  # xor byte [esi], key; inc esi; loop
+    stub += b"\xe8" + struct.pack("<i", helper_rva - (STUB_RVA + len(stub) + 5))  # call helper
+    stub += b"\xc3"  # ret
+    return build_pe(
+        [
+            (b".text", TEXT_RVA, len(code), bytes(b ^ XOR_KEY for b in code), 0xE0000020),
+            (b".text2", TEXT2_RVA, len(code2), bytes(b ^ XOR_KEY for b in code2), 0xE0000020),
+            (b".stub", STUB_RVA, len(stub), stub, 0x60000020),
+        ],
+        entry_rva=STUB_RVA,
+    )
+
+
+STAGE2_RVA = TEXT_RVA + 0x1FFC
+STAGES_STUB_RVA = 0x5000
+
+
+def xor_packed_two_stages() -> bytes:
+    """
+    A PE whose three-page .text is XOR-encrypted on disk and holds a second loader stage next to the program.
+
+    The entry stub decrypts .text, pushes the registers and jumps to the second stage in the second page. The first
+    instruction of the second stage ends in the third page. The second stage pops the registers and jumps to the OEP
+    in the first page with the stack of the process entry. The OEP calls a function in the third page and returns.
+    """
+    code = bytearray(fake_code(0x3000, IMAGE_BASE + TEXT_RVA))
+    callee_rva = TEXT_RVA + 0x2100
+    oep = b"\xe8" + struct.pack("<i", callee_rva - (OEP_RVA + 5)) + b"\x31\xc0\xc3"  # call callee; xor eax, eax; ret
+    code[OEP_RVA - TEXT_RVA : OEP_RVA - TEXT_RVA + len(oep)] = oep
+    code[callee_rva - TEXT_RVA] = 0xC3  # ret
+    stage2 = b"\xb8\x02\x00\x00\x00\x61"  # mov eax, 2; popad
+    stage2 += b"\xe9" + struct.pack("<i", OEP_RVA - (STAGE2_RVA + len(stage2) + 5))  # jmp OEP
+    code[STAGE2_RVA - TEXT_RVA : STAGE2_RVA - TEXT_RVA + len(stage2)] = stage2
+    encrypted = bytes(b ^ XOR_KEY for b in code)
+    stub = b"\xbe" + p32(IMAGE_BASE + TEXT_RVA)  # mov esi, .text
+    stub += b"\xb9" + p32(len(code))  # mov ecx, size
+    stub += bytes([0x80, 0x36, XOR_KEY, 0x46, 0xE2, 0xFA])  # xor byte [esi], key; inc esi; loop
+    stub += b"\x60"  # pushad
+    stub += b"\xe9" + struct.pack("<i", STAGE2_RVA - (STAGES_STUB_RVA + len(stub) + 5))  # jmp stage 2
+    return build_pe(
+        [
+            (b".text", TEXT_RVA, len(code), encrypted, 0xE0000020),
+            (b".stub", STAGES_STUB_RVA, len(stub), stub, 0x60000020),
+        ],
+        entry_rva=STAGES_STUB_RVA,
+    )
+
+
 LZMA_PROPS = bytes([0x5D, 0x00, 0x00, 0x00, 0x04])
 RDATA_RVA, VMP0_RVA, VMP1_RVA = 0x3000, 0x4000, 0x5000
 CODE = fake_code(0x1800, IMAGE_BASE + TEXT_RVA)
@@ -631,6 +740,11 @@ I386 = {
     "xor_packed_seh.exe": lambda: xor_packed(use_seh=True),
     "xor_packed_no_transfer.exe": lambda: xor_packed(transfer=False),
     "xor_packed_entry_in_text.exe": xor_packed_entry_in_text,
+    "xor_packed_helper_then_entry.exe": lambda: xor_packed_helper("entry"),
+    "xor_packed_helper_then_return.exe": lambda: xor_packed_helper("return"),
+    "xor_packed_helper_then_spin.exe": lambda: xor_packed_helper("spin"),
+    "xor_packed_helper_calls_other_section.exe": xor_packed_helper_calls_other_section,
+    "xor_packed_two_stages.exe": xor_packed_two_stages,
     "vmprotect_like_plain_table.exe": lambda: vmprotect_like(False),
     "vmprotect_like_encrypted_table.exe": lambda: vmprotect_like(True),
     "not_packed.exe": lambda: build_pe([(b".text", TEXT_RVA, len(CODE), CODE, 0x60000020)], entry_rva=TEXT_RVA),
