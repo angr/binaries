@@ -9,6 +9,8 @@
  */
 int g_mode = 1;
 int g_count = 0;
+int g_level = 1;
+int g_base = 100;
 
 void handler_a(void);
 void handler_b(void);
@@ -52,6 +54,40 @@ __attribute__((noinline)) int dispatch(int argc, char **argv)
     }
 }
 
+__attribute__((noinline)) int dispatch_difference(int argc, char **argv)
+{
+    if (argc > 3)
+        g_count++;
+    if (argc > 5)
+        g_count += 2;
+    if (argv == 0)
+        g_count += 3;
+
+    /* the index is the difference of two global variables */
+    switch (g_level - g_base) {
+    case 0:
+        handler_a();
+        return 1;
+    case 1:
+        handler_b();
+        return 2;
+    case 2:
+        handler_c();
+        return 3;
+    case 3:
+        handler_d();
+        return 4;
+    case 5:
+        handler_e();
+        return 5;
+    case 7:
+        handler_f();
+        return 6;
+    default:
+        return 0;
+    }
+}
+
 void handler_a(void) { g_mode = 32; }
 void handler_b(void) { g_mode = 33; }
 void handler_c(void) { g_mode = 34; }
@@ -61,5 +97,5 @@ void handler_f(void) { g_mode = 39; }
 
 int main(int argc, char **argv)
 {
-    return dispatch(argc, argv) + msvc_two_level();
+    return dispatch(argc, argv) + dispatch_difference(argc, argv) + msvc_two_level();
 }
