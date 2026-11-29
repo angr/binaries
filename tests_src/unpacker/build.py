@@ -317,12 +317,12 @@ def window_splash_message_loop() -> bytes:
 # Import recovery and image layout
 
 
-def import_recovery_wrapped() -> bytes:
+def import_recovery_wrapped(is_64bit: bool = False) -> bytes:
     sections = [
         (b".text", CODE_RVA, 0x1000, bytes(0x1000), 0xE0000020),
         (b".stub", 0x3000, 0x10, b"\xc3", 0x60000020),
     ]
-    return build_pe(sections, entry_rva=0x3000)
+    return build_pe(sections, entry_rva=0x3000, is_64bit=is_64bit)
 
 
 def import_recovery_constants() -> bytes:
@@ -754,6 +754,7 @@ I386 = {
 X86_64 = {
     "host.exe": lambda: host(b"\xc3", is_64bit=True),
     "try_except.exe": x64_try_except,
+    "import_recovery_wrapped.exe": lambda: import_recovery_wrapped(is_64bit=True),
 }
 
 
