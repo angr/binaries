@@ -59,6 +59,12 @@ libm_names_amd64: libm_names.c
 x87_ld_local_i386_O0.o: x87_ld_local.c
 	$(CC) -O0 -m32 -mfpmath=387 -fno-pic -c -o $@ $<
 
+OBJ_BINS += x87_rounding_i386_O1.o
+all: x87_rounding_i386_O1.o
+
+x87_rounding_i386_O1.o: x87_rounding.c
+	$(CC) -O1 -m32 -mfpmath=387 -fno-pic -fno-omit-frame-pointer -c -o $@ $<
+
 # float arithmetic narrowed inside double expressions: a branch condition, a constant added, an int divisor
 x87_narrow_cond_i386_O1.o: x87_narrow_cond.c
 	$(CC) -O1 -m32 -mfpmath=387 -fno-pic -c -o $@ $<
