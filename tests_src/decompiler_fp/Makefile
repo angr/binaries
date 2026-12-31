@@ -65,6 +65,12 @@ all: x87_rounding_i386_O1.o
 x87_rounding_i386_O1.o: x87_rounding.c
 	$(CC) -O1 -m32 -mfpmath=387 -fno-pic -fno-omit-frame-pointer -c -o $@ $<
 
+OBJ_BINS += narrow_product_amd64.o
+all: narrow_product_amd64.o
+
+narrow_product_amd64.o: narrow_product.c
+	$(CC) -O2 -c -o $@ $<
+
 # float arithmetic narrowed inside double expressions: a branch condition, a constant added, an int divisor
 x87_narrow_cond_i386_O1.o: x87_narrow_cond.c
 	$(CC) -O1 -m32 -mfpmath=387 -fno-pic -c -o $@ $<
